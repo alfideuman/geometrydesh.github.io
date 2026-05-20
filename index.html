@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Geometry Dash Clone | Mobile Ready</title>
+<style>
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+        overflow: hidden;
+        background: #111;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+        touch-action: none;
+        position: fixed;
+        width: 100%;
+        height: 100%;
+    }
+
+    canvas {
+        display: block;
+        background: linear-gradient(#1e1e2f, #101018);
+        touch-action: none;
+        width: 100%;
+        height: 100%;
+    }
+
+    #ui {
+        position: fixed;
+        top: 15px;
+        left: 15px;
+        color: white;
+        font-size: clamp(18px, 5vw, 22px);
+        font-weight: bold;
+        z-index: 10;
+        background: rgba(0,0,0,0.6);
+        padding: 8px 16px;
+        border-radius: 30px;
+        backdrop-filter: blur(8px);
+        pointer-events: none;
+        font-family: monospace;
+    }
+
+    #message {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        color: white;
+        font-size: clamp(24px, 6vw, 40px);
+        text-align: center;
+        display: none;
+        z-index: 20;
+        background: rgba(0,0,0,0.85);
+        padding: 20px 30px;
+        border-radius: 30px;
+        backdrop-filter: blur(12px);
+        border: 2px solid cyan;
+        white-space: nowrap;
+        font-family: monospace;
+    }
+
+    #menu {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        align-items: center;
+        z-index: 30;
+        background: rgba(0,0,0,0.9);
+        padding: clamp(30px, 8vw, 50px) clamp(25px, 6vw, 50px);
+        border-radius: 50px;
+        backdrop-filter: blur(16px);
+        border: 2px solid #00ccff;
+        min-width: 280px;
+        width: 85%;
+        max-width: 400px;
+    }
+
+    #menu h1 {
+        color: white;
+        font-size: clamp(28px, 8vw, 55px);
+        text-shadow: 0 0 20px cyan;
+        margin-bottom: 10px;
+        text-align: center;
+        font-family: monospace;
+    }
+
+    #menu button {
+        width: 100%;
+        padding: 16px;
+        border: none;
+        border-radius: 50px;
+        background: #00ccff;
+        color: white;
+        font-size: clamp(18px, 5vw, 24px);
+        font-weight: bold;
+        cursor: pointer;
+        transition: all 0.05s linear;
+        box-shadow: 0 5px 0 #0088aa;
+        touch-action: manipulation;
+        font-family: monospace;
+    }
+
+    #menu button:active {
+        transform: translateY(3px);
+        box-shadow: 0 2px 0 #0088aa;
+    }
+
+    #controls-info {
+        position: fixed;
+        bottom: 20px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        color: rgba(255,255,255,0.5);
+        font-size: 12px;
+        z-index: 10;
+        pointer-events: none;
+        font-family: monospace;
+        background: rgba(0,0,0,0.4);
+        padding: 5px;
+        backdrop-filter: blur(4px);
+    }
+
+    @media (max-width: 768px) {
+        #menu button {
+            padding: 14px;
+        }
+    }
+</style>
+</head>
+<body>
+
+<div id="ui">⚡ SCORE: <span id="score">0</span></div>
+<div id="message"></div>
+<div id="menu">
+    <h1>⚡ GEOMETRY DASH ⚡</h1>
+    <button id="playBtn">▶ JUGAR</button>
+    <button id="practiceBtn">🔄 PRÁCTICA</button>
+</div>
+<div id="controls-info">🎮 Toca la pantalla para saltar / mantener presionado en modo nave</div>
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// ========== FUNCIONES DE REDIMENSIÓN MEJORADAS ==========
+function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', () => {
+    resizeCanvas();
+    // Ajustar posición del jugador después de resize
+    if (!gameOver && started) {
+        const groundY = canvas.height - groundHeight - player.height;
+        if (player.y > groundY) player.y = groundY;
+    }
+});
+resizeCanvas();
+
+// ========== CONSTANTES ==========
+const gravity = 0.7;
+const groundHeight = 100;
+const speed = 7;
+
+// ========== ESTADO GLOBAL ==========
+let started = false;
+let gameOver = false;
+let score = 0;
+let mode = 'cube';           // cube, ship, wave
+let gameMode = 'normal';     // normal, practice
+let checkpoint = null;       // para modo práctica
+
+// ========== JUGADOR ==========
+const player = {
+    x: 120,
+    y: 300,
+    width: 40,
+    height: 40,
+    velocityY: 0,
+    rotation: 0,
+    jumping: false
+};
+
+// ========== OBSTÁCULOS Y PORTALES ==========
+let obstacles = [];
+let portals = [];
+
+// ========== CONTROL TÁCTIL MEJORADO ==========
+let touchActive = false;
+let touchTimeout = null;
+
+// ========== COLISIÓN PRECISA CON PINCHOS ==========
+function checkSpikeCollision(obs, playerRect) {
+    // Colisión rápida AABB
+    if (!(playerRect.x < obs.x + obs.width &&
+          playerRect.x + playerRect.width > obs.x &&
+          playerRect.y < obs.y + obs.height &&
+          playerRect.y + playerRect.height > obs.y)) {
+        return false;
+    }
+    
+    // Triángulo del pincho
+    const leftBaseX = obs.x;
+    const rightBaseX = obs.x + obs.width;
+    const tipX = obs.x + obs.width / 2;
+    const tipY = obs.y;
+    const baseY = obs.y + obs.height;
+    
+    // Puntos del jugador
+    const corners = [
+        {x: playerRect.x, y: playerRect.y},
+        {x: playerRect.x + playerRect.width, y: playerRect.y},
+        {x: playerRect.x, y: playerRect.y + playerRect.height},
+        {x: playerRect.x + playerRect.width, y: playerRect.y + playerRect.height}
+    ];
+    
+    function pointInTriangle(px, py, ax, ay, bx, by, cx, cy) {
+        const sign = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+        const sign2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+        const sign3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+        return (sign >= 0 && sign2 >= 0 && sign3 >= 0) || (sign <= 0 && sign2 <= 0 && sign3 <= 0);
+    }
+    
+    for (let corner of corners) {
+        if (pointInTriangle(corner.x, corner.y, tipX, tipY, leftBaseX, baseY, rightBaseX, baseY)) {
+            return true;
+        }
+    }
+    
+    // Verificar bordes
+    const playerEdges = [
+        [{x: playerRect.x, y: playerRect.y}, {x: playerRect.x + playerRect.width, y: playerRect.y}],
+        [{x: playerRect.x + playerRect.width, y: playerRect.y}, {x: playerRect.x + playerRect.width, y: playerRect.y + playerRect.height}],
+        [{x: playerRect.x + playerRect.width, y: playerRect.y + playerRect.height}, {x: playerRect.x, y: playerRect.y + playerRect.height}],
+        [{x: playerRect.x, y: playerRect.y + playerRect.height}, {x: playerRect.x, y: playerRect.y}]
+    ];
+    
+    const triEdges = [
+        [{x: tipX, y: tipY}, {x: leftBaseX, y: baseY}],
+        [{x: tipX, y: tipY}, {x: rightBaseX, y: baseY}],
+        [{x: leftBaseX, y: baseY}, {x: rightBaseX, y: baseY}]
+    ];
+    
+    function doLinesIntersect(a1, a2, b1, b2) {
+        const d = (a2.x - a1.x) * (b2.y - b1.y) - (a2.y - a1.y) * (b2.x - b1.x);
+        if (d === 0) return false;
+        const u = ((b1.x - a1.x) * (b2.y - b1.y) - (b1.y - a1.y) * (b2.x - b1.x)) / d;
+        const v = ((b1.x - a1.x) * (a2.y - a1.y) - (b1.y - a1.y) * (a2.x - a1.x)) / d;
+        return (u >= 0 && u <= 1 && v >= 0 && v <= 1);
+    }
+    
+    for (let pEdge of playerEdges) {
+        for (let tEdge of triEdges) {
+            if (doLinesIntersect(pEdge[0], pEdge[1], tEdge[0], tEdge[1])) {
+                return true;
+            }
+        }
+    }
+    
+    return false;
+}
+
+// ========== GENERACIÓN ==========
+function spawnObstacle() {
+    const obstacleHeight = 45;
+    const yPos = canvas.height - groundHeight - obstacleHeight;
+    
+    if (Math.random() < 0.4) {
+        // Doble pincho
+        obstacles.push({
+            x: canvas.width + 80,
+            y: yPos,
+            width: 40,
+            height: obstacleHeight,
+            type: 'spike'
+        });
+        obstacles.push({
+            x: canvas.width + 130,
+            y: yPos,
+            width: 40,
+            height: obstacleHeight,
+            type: 'spike'
+        });
+    } else {
+        obstacles.push({
+            x: canvas.width + 80,
+            y: yPos,
+            width: 40,
+            height: obstacleHeight,
+            type: 'spike'
+        });
+    }
+}
+
+function spawnPortal(portalType) {
+    portals.push({
+        x: canvas.width + 100,
+        y: canvas.height - groundHeight - 100,
+        width: 35,
+        height: 100,
+        type: portalType
+    });
+}
+
+let generationInterval;
+function startGeneration() {
+    if (generationInterval) clearInterval(generationInterval);
+    generationInterval = setInterval(() => {
+        if (started && !gameOver) {
+            spawnObstacle();
+            
+            // Spawn de portales basado en score
+            if (score === 5 && portals.length === 0) spawnPortal('ship');
+            if (score === 12 && portals.length <= 1) spawnPortal('wave');
+            if (score === 20 && portals.filter(p => p.type === 'cube').length === 0) spawnPortal('cube');
+        }
+    }, 1600);
+}
+
+// ========== MECÁNICAS DEL JUGADOR ==========
+function performAction() {
+    if (!started) return false;
+    
+    if (gameOver) {
+        restart();
+        if (gameMode === 'practice') started = true;
+        return true;
+    }
+    
+    if (mode === 'cube') {
+        if (!player.jumping) {
+            player.velocityY = -14;
+            player.jumping = true;
+        }
+    }
+    if (mode === 'ship') {
+        player.velocityY = -7.5;
+    }
+    if (mode === 'wave') {
+        player.velocityY = -11;
+    }
+    return true;
+}
+
+function releaseAction() {
+    if (!started || gameOver) return;
+    if (mode === 'wave') {
+        player.velocityY = 11;
+    }
+}
+
+// ========== EVENTOS TÁCTILES MEJORADOS ==========
+function handleTouchStart(e) {
+    e.preventDefault();
+    touchActive = true;
+    performAction();
+    
+    // Limpiar timeout anterior
+    if (touchTimeout) clearTimeout(touchTimeout);
+}
+
+function handleTouchEnd(e) {
+    e.preventDefault();
+    touchActive = false;
+    releaseAction();
+}
+
+function handleMouseDown(e) {
+    e.preventDefault();
+    performAction();
+}
+
+function handleMouseUp(e) {
+    e.preventDefault();
+    releaseAction();
+}
+
+// Eventos para teclado (soporte adicional)
+window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') {
+        e.preventDefault();
+        if (!started && !gameOver) {
+            startGame('normal');
+        } else {
+            performAction();
+        }
+    }
+});
+
+window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') {
+        e.preventDefault();
+        releaseAction();
+    }
+});
+
+// Eventos táctiles con passive: false para evitar scroll
+canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+canvas.addEventListener('mousedown', handleMouseDown);
+canvas.addEventListener('mouseup', handleMouseUp);
+
+// Prevenir context menu en canvas
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ========== ACTUALIZACIONES ==========
+function updatePlayer() {
+    if (mode === 'cube') {
+        player.velocityY += gravity;
+    }
+    if (mode === 'ship') {
+        player.velocityY += 0.45;
+    }
+    if (mode === 'wave') {
+        // La velocidad se mantiene según input
+    }
+    
+    player.y += player.velocityY;
+    
+    if (mode === 'cube') {
+        if (player.jumping) player.rotation += 0.12;
+        else player.rotation = 0;
+    }
+    
+    const groundY = canvas.height - groundHeight - player.height;
+    if (mode === 'cube' && player.y >= groundY) {
+        player.y = groundY;
+        player.velocityY = 0;
+        player.jumping = false;
+        player.rotation = 0;
+    }
+    
+    // Muerte por salir de pantalla
+    if (player.y + player.height < 0 || player.y > canvas.height) {
+        endGame();
+    }
+}
+
+function updateObjects() {
+    for (let obs of obstacles) obs.x -= speed;
+    for (let p of portals) p.x -= speed;
+    
+    // Limpiar y sumar puntos
+    while (obstacles.length && obstacles[0].x + obstacles[0].width < 0) {
+        obstacles.shift();
+        score++;
+        document.getElementById('score').textContent = score;
+        
+        if (gameMode === 'practice') {
+            checkpoint = { 
+                x: player.x, 
+                y: player.y, 
+                mode: mode,
+                velocityY: player.velocityY 
+            };
+        }
+    }
+    
+    portals = portals.filter(p => p.x + p.width > 0);
+}
+
+function checkCollisions() {
+    // Colisión con obstáculos
+    for (let obs of obstacles) {
+        const playerRect = {
+            x: player.x,
+            y: player.y,
+            width: player.width,
+            height: player.height
+        };
+        
+        if (checkSpikeCollision(obs, playerRect)) {
+            endGame();
+            return;
+        }
+    }
+    
+    // Colisión con portales
+    for (let i = 0; i < portals.length; i++) {
+        const portal = portals[i];
+        if (player.x < portal.x + portal.width &&
+            player.x + player.width > portal.x &&
+            player.y < portal.y + portal.height &&
+            player.y + player.height > portal.y) {
+            
+            mode = portal.type;
+            portals.splice(i, 1);
+            
+            if (mode === 'cube') {
+                player.jumping = false;
+                const groundY = canvas.height - groundHeight - player.height;
+                if (player.y > groundY) player.y = groundY;
+                player.velocityY = 0;
+            }
+            if (mode === 'wave') {
+                player.velocityY = 0;
+            }
+            break;
+        }
+    }
+}
+
+// ========== FIN DEL JUEGO ==========
+function endGame() {
+    if (gameMode === 'practice' && checkpoint) {
+        // Restaurar checkpoint
+        player.x = checkpoint.x;
+        player.y = checkpoint.y;
+        player.velocityY = checkpoint.velocityY || 0;
+        player.jumping = false;
+        mode = checkpoint.mode || 'cube';
+        return;
+    }
+    
+    gameOver = true;
+    const msg = document.getElementById('message');
+    msg.style.display = 'block';
+    msg.innerHTML = `💀 GAME OVER 💀<br>🏆 SCORE: ${score}<br>👆 TOCA PARA REINICIAR`;
+    
+    // Auto-ocultar después de 3 segundos
+    setTimeout(() => {
+        if (gameOver) {
+            msg.style.opacity = '0.7';
+        }
+    }, 3000);
+}
+
+function restart() {
+    gameOver = false;
+    score = 0;
+    mode = 'cube';
+    player.y = canvas.height - groundHeight - player.height;
+    player.velocityY = 0;
+    player.rotation = 0;
+    player.jumping = false;
+    obstacles = [];
+    portals = [];
+    document.getElementById('score').textContent = '0';
+    document.getElementById('message').style.display = 'none';
+    
+    if (gameMode === 'practice') {
+        checkpoint = null;
+    }
+}
+
+// ========== INICIO DEL JUEGO ==========
+function startGame(selectedMode) {
+    gameMode = selectedMode;
+    started = true;
+    gameOver = false;
+    score = 0;
+    mode = 'cube';
+    player.x = 120;
+    player.y = canvas.height - groundHeight - player.height;
+    player.velocityY = 0;
+    player.rotation = 0;
+    player.jumping = false;
+    obstacles = [];
+    portals = [];
+    checkpoint = null;
+    document.getElementById('score').textContent = '0';
+    document.getElementById('message').style.display = 'none';
+    document.getElementById('menu').style.display = 'none';
+    startGeneration();
+}
+
+// ========== DIBUJADO MEJORADO ==========
+function drawBackgroundGrid() {
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1;
+    const step = 40;
+    for (let x = 0; x < canvas.width; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+    }
+    for (let y = 0; y < canvas.height; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+    }
+}
+
+function drawGround() {
+    // Gradiente de suelo
+    const gradient = ctx.createLinearGradient(0, canvas.height - groundHeight, 0, canvas.height);
+    gradient.addColorStop(0, '#00ff66');
+    gradient.addColorStop(1, '#00cc44');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, canvas.height - groundHeight, canvas.width, groundHeight);
+    
+    // Línea decorativa
+    ctx.fillStyle = '#00ffaa';
+    ctx.fillRect(0, canvas.height - groundHeight - 3, canvas.width, 3);
+}
+
+function drawPlayer() {
+    ctx.save();
+    ctx.translate(player.x + player.width/2, player.y + player.height/2);
+    ctx.rotate(player.rotation);
+    
+    ctx.shadowBlur = 8;
+    if (mode === 'cube') {
+        ctx.fillStyle = '#00ffff';
+        ctx.shadowColor = '#0ff';
+        ctx.fillRect(-player.width/2, -player.height/2, player.width, player.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-12, -12, 7, 7);
+        ctx.fillRect(5, -12, 7, 7);
+        // Sonrisa
+        ctx.beginPath();
+        ctx.arc(-2, 5, 8, 0.05, Math.PI - 0.05);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+    if (mode === 'ship') {
+        ctx.fillStyle = '#ffcc00';
+        ctx.shadowColor = '#fc0';
+        ctx.beginPath();
+        ctx.moveTo(-22, 18);
+        ctx.lineTo(22, 0);
+        ctx.lineTo(-22, -18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ff8800';
+        ctx.fillRect(-8, -5, 12, 10);
+        // Ala
+        ctx.fillStyle = '#ffaa00';
+        ctx.fillRect(-15, -2, 8, 4);
+        ctx.fillRect(-15, -2, 8, 4);
+    }
+    if (mode === 'wave') {
+        ctx.strokeStyle = '#ff44ff';
+        ctx.lineWidth = 5;
+        ctx.shadowColor = '#f4f';
+        ctx.beginPath();
+        ctx.moveTo(-20, 18);
+        ctx.lineTo(20, -18);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-20, -18);
+        ctx.lineTo(20, 18);
+        ctx.stroke();
+        ctx.fillStyle = '#ff44ff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+function drawObstacles() {
+    for (let obs of obstacles) {
+        ctx.fillStyle = '#ff3366';
+        ctx.shadowBlur = 4;
+        ctx.shadowColor = '#ff3366';
+        ctx.beginPath();
+        ctx.moveTo(obs.x, obs.y + obs.height);
+        ctx.lineTo(obs.x + obs.width / 2, obs.y);
+        ctx.lineTo(obs.x + obs.width, obs.y + obs.height);
+        ctx.closePath();
+        ctx.fill();
+        
+        // Efecto de brillo
+        ctx.strokeStyle = '#ff6699';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(obs.x, obs.y + obs.height);
+        ctx.lineTo(obs.x + obs.width / 2, obs.y);
+        ctx.lineTo(obs.x + obs.width, obs.y + obs.height);
+        ctx.stroke();
+    }
+}
+
+function drawPortals() {
+    for (let portal of portals) {
+        ctx.globalAlpha = 0.75;
+        ctx.fillStyle = portal.type === 'ship' ? '#00aaff' : (portal.type === 'wave' ? '#ff44ff' : '#44ff44');
+        ctx.fillRect(portal.x, portal.y, portal.width, portal.height);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'white';
+        ctx.font = `bold ${Math.floor(portal.width * 0.7)}px monospace`;
+        ctx.textAlign = 'center';
+        const icon = portal.type === 'ship' ? '🚀' : (portal.type === 'wave' ? '🌊' : '◻️');
+        ctx.fillText(icon, portal.x + portal.width/2, portal.y + portal.height/2 + 5);
+        ctx.textAlign = 'left';
+    }
+}
+
+function drawUIinfo() {
+    ctx.font = 'bold 18px monospace';
+    ctx.fillStyle = '#ffffffcc';
+    ctx.shadowBlur = 0;
+    ctx.fillText(`MODO: ${mode.toUpperCase()}`, canvas.width - 110, 40);
+    if (gameMode === 'practice') {
+        ctx.fillStyle = '#ffaa66';
+        ctx.fillText(`🔄 PRÁCTICA`, canvas.width - 110, 75);
+    }
+}
+
+// ========== LOOP PRINCIPAL ==========
+function gameLoop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawBackgroundGrid();
+    drawGround();
+    drawObstacles();
+    drawPortals();
+    drawPlayer();
+    drawUIinfo();
+    
+    if (started && !gameOver) {
+        updatePlayer();
+        updateObjects();
+        checkCollisions();
+    }
+    
+    requestAnimationFrame(gameLoop);
+}
+
+// ========== INICIALIZAR BOTONES ==========
+document.getElementById('playBtn').addEventListener('click', () => startGame('normal'));
+document.getElementById('practiceBtn').addEventListener('click', () => startGame('practice'));
+
+// Prevenir scroll en toda la página
+document.body.addEventListener('touchmove', (e) => {
+    if (e.target === canvas || canvas.contains(e.target)) {
+        e.preventDefault();
+    }
+}, { passive: false });
+
+// Inicializar
+resizeCanvas();
+gameLoop();
+</script>
+</body>
+</html>
